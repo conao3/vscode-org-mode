@@ -1,17 +1,19 @@
 {
   "name": "org-mode",
   "version": "1.0.0",
-  "description": "",
+  "description": "Org-mode language support for Visual Studio Code, powered by lsp-org-mode.",
   "author": "Naoya Yamashita <conao3@gmail.com>",
   "license": "Apache-2.0",
   "packageManager": "pnpm@12.26.0",
   "main": "./dist/extension.js",
   "engines": {
-    "vscode": "^1.80.1"
+    "vscode": "^1.91.0"
   },
   "scripts": {
     "build": "tsc -p ./",
-    "watch": "tsc -p ./ -w"
+    "watch": "tsc -p ./ -w",
+    "check": "tsc -p ./ --noEmit",
+    "test": "tsc -p ./ && node --test test/*.test.cjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -27,6 +29,9 @@
         "id": "org-mode",
         "extensions": [
           ".org"
+        ],
+        "aliases": [
+          "Org Mode"
         ]
       }
     ],
@@ -34,8 +39,33 @@
       {
         "command": "org-mode.hello",
         "title": "org-mode: hello"
+      },
+      {
+        "command": "org-mode.restartLanguageServer",
+        "title": "Restart Language Server",
+        "category": "Org Mode"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Org Mode",
+      "properties": {
+        "org-mode.server.command": {
+          "type": "string",
+          "default": "lsp-org-mode",
+          "scope": "machine",
+          "description": "Executable name on PATH or absolute path to the language server on the extension host. Use Restart Language Server to apply changes."
+        },
+        "org-mode.server.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "description": "Arguments passed directly to the language server, one string per argument. Use Restart Language Server to apply changes."
+        }
+      }
+    }
   },
   "dependencies": {
     "vscode-languageclient": "^12.0.0"

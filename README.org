@@ -1,76 +1,82 @@
 * vscode-org-mode
 
-A Visual Studio Code extension providing [[https://orgmode.org/features.html][org-mode]] language support, powered by [[https://github.com/lsp-org-mode/lsp-org-mode][lsp-org-mode]].
+A Visual Studio Code extension for [[https://orgmode.org/features.html][Org mode]], powered by [[https://github.com/lsp-org-mode/lsp-org-mode][lsp-org-mode]].
 
-* Features
+* Language features
 
-** Syntax Highlighting
-
-Full syntax highlighting support for org-mode files.
-
-[[file:./.github/blob/syntax-highlighting.png]]
-
-** Section Folding
-
-Collapse and expand document sections for better navigation.
-
-[[file:./.github/blob/section-folding.png]]
-
-** Code Completion
-
-Intelligent code completion for org-mode syntax.
+Opening a local =.org= file selects the *Org Mode* language and starts the language server. Syntax highlighting, section folding, completion and code actions such as table alignment are provided by the server when it advertises those features. The extension does not include an Org grammar or bundle the server.
 
 [[file:./.github/blob/code-completion.png]]
 
-** Code Actions
-
-*** Table Alignment
-
-Automatically align org-mode tables with a single action.
-
-[[file:./.github/blob/code-action-table-align.png]]
-
 [[file:./.github/blob/code-action-table-align2.png]]
 
-* Installation
+* Setup
 
-** Prerequisites
+1. Use VS Code 1.91 or newer. Install [[https://github.com/lsp-org-mode/lsp-org-mode][lsp-org-mode]] on the machine running the extension.
+2. Put =lsp-org-mode= on the VS Code extension host's =PATH=, or set =org-mode.server.command= to the executable's absolute path. A terminal and a VS Code instance launched from the desktop do not always have the same =PATH=.
+3. Open a saved =.org= file.
 
-Install the [[https://github.com/lsp-org-mode/lsp-org-mode][lsp-org-mode]] language server:
+** Server settings
 
-#+begin_src shell
-git clone https://github.com/lsp-org-mode/lsp-org-mode.git
-cd lsp-org-mode
-ln -s "$(pwd)/bin/lsp-org-mode" ~/.local/bin/
+VS Code User settings can select an alternate executable and pass optional arguments:
+
+#+begin_src json
+{
+  "org-mode.server.command": "/opt/org tools/bin/lsp-org-mode",
+  "org-mode.server.args": []
+}
 #+end_src
 
-Ensure that =~/.local/bin= is in your =PATH=.
+The default command is =lsp-org-mode= with no arguments. If you need arguments for your executable, list each one as a separate string, including any value that contains spaces. Put only the executable name or unquoted path in the command setting. The extension launches it without a shell, so variables and shell operators are not expanded. The server communicates over standard input and output.
 
-** Building from Source
+Both settings are machine-scoped. A workspace cannot replace the executable or its arguments. When using a remote extension host, configure the executable installed there.
 
-Clone and build the extension:
-
-#+begin_src shell
-git clone https://github.com/lsp-org-mode/vscode-org-mode.git
-cd vscode-org-mode
-pnpm install
-pnpm build
-#+end_src
+After changing either setting, open the Command Palette and run *Org Mode: Restart Language Server*. You can also use it to retry after installing or fixing the server. For launch or connection problems, open the *Org Mode Language Server* channel in VS Code's Output panel.
 
 * Development
 
-1. Open the project in VS Code:
+Install the pnpm version listed in =package.json= and run:
 
-   #+begin_src shell
-   cd vscode-org-mode
-   code .
-   #+end_src
+#+begin_src sh
+pnpm install --frozen-lockfile
+pnpm check
+pnpm test
+#+end_src
 
-2. Press =F5= to launch a development instance with the extension loaded.
+The unit tests compile the extension and exercise the activation entry point with test doubles. They don't need VS Code, a language server or network access after the dependencies are installed.
 
-3. Open any =.org= file to test the extension.
+For manual testing, run =pnpm build=, open the repository in VS Code, and press =F5= to start an Extension Development Host. Open a saved =.org= file and check completion and the restart command.
 
-[[file:./.github/blob/vscode-debug.png]]
+** Extension-host smoke test
+
+With VS Code and Node.js on =PATH=, use the test fixture in an isolated profile. This checks file recognition, stdio completion, literal arguments, restart, and shutdown without installing lsp-org-mode. Run this from the repository root in a POSIX shell:
+
+#+begin_src sh
+pnpm build
+state="$(mktemp -d)"
+mkdir -p "$state/data/User" "$state/extensions" "$state/workspace"
+printf '* Test\n' > "$state/workspace/smoke.org"
+node - "$state" <<'JS'
+const fs = require('node:fs');
+const path = require('node:path');
+const state = process.argv[2];
+fs.writeFileSync(path.join(state, 'data/User/settings.json'), JSON.stringify({
+  'org-mode.server.command': process.execPath,
+  'org-mode.server.args': [
+    path.resolve('scripts/test-language-server.cjs'),
+    'two words',
+    path.join(state, 'workspace/smoke-shutdowns.txt'),
+  ],
+  'telemetry.telemetryLevel': 'off',
+  'update.mode': 'none',
+}));
+JS
+code --wait --disable-extensions --disable-workspace-trust \
+  --user-data-dir="$state/data" --extensions-dir="$state/extensions" \
+  --extensionDevelopmentPath="$PWD" \
+  --extensionTestsPath="$PWD/scripts/test-extension-host.cjs" "$state/workspace"
+cat "$state/workspace/smoke-result.txt"
+#+end_src
 
 * License
 
