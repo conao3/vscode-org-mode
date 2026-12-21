@@ -4,7 +4,7 @@
   "description": "Org-mode language support for Visual Studio Code, powered by lsp-org-mode.",
   "author": "Naoya Yamashita <conao3@gmail.com>",
   "license": "Apache-2.0",
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.9.0",
   "main": "./dist/extension.js",
   "engines": {
     "vscode": "^1.91.0"
@@ -18,7 +18,7 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/vscode": "^1.150.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "activationEvents": [
     "onLanguage:org-mode"
