@@ -11,15 +11,17 @@ function loadExtension(t) {
   const events = [];
   const subscriptions = [];
   const settings = {};
+  const CloseAction = { DoNotRestart: 1, Restart: 2 };
   const State = { Running: 2, Starting: 3, StartFailed: 4, Stopped: 1 };
   let start = async () => {};
+  let stop = async () => {};
   class LanguageClient {
     constructor(id, name, options, clientOptions) {
       Object.assign(this, { options, clientOptions, state: State.Stopped });
       clients.push(this);
     }
     createDefaultErrorHandler() {
-      return { error() {}, closed() { return { action: 1 }; } };
+      return { error() {}, closed() { return { action: CloseAction.Restart }; } };
     }
     async start() {
       this.state = State.Starting;
@@ -35,7 +37,12 @@ function loadExtension(t) {
     async dispose() {
       events.push('dispose');
       if (this.state === State.StartFailed) throw new Error('Client is not running');
-      this.state = State.Stopped;
+      try {
+        await stop(this);
+      } finally {
+        this.serverProcess = undefined;
+        this.state = State.Stopped;
+      }
     }
   }
   const output = { error: (...args) => errors.push(args[0]), show() {}, dispose() {} };
@@ -57,7 +64,7 @@ function loadExtension(t) {
   const originalLoad = Module._load;
   Module._load = function (name, ...args) {
     if (name === 'vscode') return vscode;
-    if (name === 'vscode-languageclient/node') return { CloseAction: { DoNotRestart: 1 }, LanguageClient, State };
+    if (name === 'vscode-languageclient/node') return { CloseAction, LanguageClient, State };
     return originalLoad.call(this, name, ...args);
   };
   let extension;
@@ -76,6 +83,8 @@ function loadExtension(t) {
     deactivate: extension.deactivate,
     clients, commands, errors, events, notices, settings, subscriptions,
     setStart: fn => { start = fn; },
+    setStop: fn => { stop = fn; },
+    CloseAction,
   };
 }
 const restartCommand = 'org-mode.restartLanguageServer';
@@ -139,4 +148,56 @@ test('deactivation cancels a pending startup and prevents a queued restart', asy
   await restart;
   assert.deepEqual(app.events, ['start', 'dispose']);
   assert.deepEqual(app.errors, []);
+});
+
+test('restart terminates a server that does not shut down and starts a replacement', async t => {
+  const app = loadExtension(t);
+  const signals = [];
+  app.setStart(async client => {
+    client.serverProcess = { kill: signal => signals.push(signal) };
+  });
+  app.activate();
+  await new Promise(setImmediate);
+  app.setStop(async () => { throw new Error('Stopping the server timed out'); });
+  await app.commands.get(restartCommand)();
+  assert.deepEqual(signals, ['SIGKILL']);
+  assert.match(app.errors.join('\n'), /did not shut down cleanly/);
+  assert.equal(app.clients.length, 2);
+  assert.deepEqual(app.events, ['start', 'dispose', 'start']);
+  await app.deactivate();
+  assert.deepEqual(signals, ['SIGKILL', 'SIGKILL'], 'Deactivation leaves no unresponsive server');
+});
+
+test('only an initialized session that is still in use reconnects', async t => {
+  const app = loadExtension(t);
+  let initialized;
+  app.setStart(() => new Promise(resolve => { initialized = resolve; }));
+  app.activate();
+  const closed = () => app.clients[0].clientOptions.errorHandler.closed();
+  assert.equal(closed().action, app.CloseAction.DoNotRestart, 'A crash during startup is final');
+  initialized();
+  await new Promise(setImmediate);
+  assert.equal(closed().action, app.CloseAction.Restart, 'A crash of a running server reconnects');
+  await app.deactivate();
+  assert.equal(closed().action, app.CloseAction.DoNotRestart, 'A stopped session stays stopped');
+});
+
+test('a server that never initializes is terminated at the deadline and can be restarted', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const app = loadExtension(t);
+  const signals = [];
+  app.setStart(client => new Promise(() => {
+    client.serverProcess = { kill: signal => signals.push(signal) };
+  }));
+  app.activate();
+  t.mock.timers.tick(14_999);
+  await new Promise(setImmediate);
+  assert.deepEqual(signals, []);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.deepEqual(signals, [undefined]);
+  assert.match(app.notices.join('\n'), /did not initialize within 15 seconds/);
+  app.setStart(async () => {});
+  await app.commands.get(restartCommand)();
+  assert.equal(app.clients.length, 2);
 });

@@ -29,3 +29,7 @@ test('malformed commands and arguments name the setting to fix', () => {
     assert.throws(() => serverSettings(defaultServerCommand, args), /org-mode\.server\.args/);
   }
 });
+
+test('the VS Code API types match the minimum supported VS Code version', () => {
+  assert.equal(`^${manifest.devDependencies['@types/vscode']}`, manifest.engines.vscode);
+});

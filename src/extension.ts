@@ -24,9 +24,9 @@ class OrgLanguageServer {
     // Repeated invocations share one restart, including one queued behind startup.
     if (!this.restarting) {
       this.operation = this.operation.then(async () => {
-        if (!this.closing && await this.stopClient() && !this.closing) {
-          await this.startClient();
-        }
+        if (this.closing) return;
+        await this.stopClient();
+        if (!this.closing) await this.startClient();
       });
       this.restarting = this.operation.finally(() => { this.restarting = undefined; });
     }
@@ -49,7 +49,9 @@ class OrgLanguageServer {
     try {
       const config = vscode.workspace.getConfiguration('org-mode');
       const launch = serverSettings(config.get('server.command', defaultServerCommand), config.get('server.args', []));
-      let reconnect = true;
+      // A server that dies during startup is reported once. Reconnecting applies
+      // only to a session that initialized and that this controller still owns.
+      let reconnect = false;
       const client: LanguageClient = new LanguageClient('org-mode', serverName, { ...launch, options: { shell: false } }, {
         documentSelector: [{ scheme: 'file', language: 'org-mode' }],
         outputChannel: this.output,
@@ -61,7 +63,8 @@ class OrgLanguageServer {
         },
       });
       const defaultErrorHandler = client.createDefaultErrorHandler();
-      this.active = { client, suppressReconnect: () => { reconnect = false; } };
+      const active = { client, suppressReconnect: () => { reconnect = false; } };
+      this.active = active;
       await Promise.race([
         client.start(),
         new Promise<never>((_, reject) => {
@@ -71,6 +74,7 @@ class OrgLanguageServer {
           }, startupDeadline);
         }),
       ]);
+      reconnect = !this.closing && this.active === active;
     } catch (error) {
       const hadClient = this.active !== undefined;
       await this.stopClient();
@@ -91,28 +95,30 @@ class OrgLanguageServer {
     }
   }
 
-  private async stopClient(): Promise<boolean> {
+  private async stopClient(): Promise<void> {
     const active = this.active;
     this.active = undefined;
-    if (!active) return true;
+    if (!active) return;
 
     active.suppressReconnect();
     const state = active.client.state;
+    // The client forgets its process while stopping, so keep a reference.
+    const serverProcess = active.client.serverProcess;
     if (state === State.Starting) {
       // The client cannot perform an LSP shutdown before initialize completes.
       // Terminate only the process it launched and let connection cleanup run.
-      active.client.serverProcess?.kill();
+      serverProcess?.kill();
     }
     try {
       await active.client.dispose();
-      return true;
     } catch (error) {
       if (state === State.Starting || state === State.StartFailed) {
         // No initialized LSP session exists to shut down.
-        return true;
+        return;
       }
-      this.output.error('Could not stop the Org Mode language server.', error);
-      return false;
+      this.output.error('The Org Mode language server did not shut down cleanly and was terminated.', error);
+      // Do not leave an unresponsive server behind, even when the extension host exits next.
+      serverProcess?.kill('SIGKILL');
     }
   }
 }

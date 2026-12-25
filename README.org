@@ -29,9 +29,9 @@ VS Code User settings can select an alternate executable and pass optional argum
 
 The default command is =lsp-org-mode= with no arguments. If you need arguments for your executable, list each one as a separate string, including any value that contains spaces. Put only the executable name or unquoted path in the command setting. The extension launches it without a shell, so variables and shell operators are not expanded. The server communicates over standard input and output.
 
-Both settings are machine-scoped. A workspace cannot replace the executable or its arguments. When using a remote extension host, configure the executable installed there.
+Both settings are machine-scoped. A workspace cannot replace the executable or its arguments. The extension stays disabled in Restricted Mode until you trust the workspace. When using a remote extension host, configure the executable installed there.
 
-After changing either setting, open the Command Palette and run *Org Mode: Restart Language Server*. You can also use it to retry after installing or fixing the server. For launch or connection problems, open the *Org Mode Language Server* channel in VS Code's Output panel.
+After changing either setting, open the Command Palette and run *Org Mode: Restart Language Server*. You can also use it to retry after installing or fixing the server. A server that does not finish starting within 15 seconds, or does not shut down when asked, is terminated. For launch or connection problems, open the *Org Mode Language Server* channel in VS Code's Output panel.
 
 * Development
 
@@ -42,6 +42,8 @@ pnpm install --frozen-lockfile
 pnpm check
 pnpm test
 #+end_src
+
+Keep =@types/vscode= at the minimum version in =engines.vscode= so that =pnpm check= rejects newer VS Code APIs.
 
 The unit tests compile the extension and exercise the activation entry point with test doubles. They don't need VS Code, a language server or network access after the dependencies are installed.
 
