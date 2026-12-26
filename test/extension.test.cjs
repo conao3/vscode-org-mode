@@ -1,7 +1,23 @@
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const Module = require('node:module');
 const test = require('node:test');
 const manifest = require('../package.json');
+
+// A child process double. It exits on the listed signals only.
+function serverProcess(signals, exitsOn = ['SIGTERM', 'SIGKILL']) {
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  child.kill = (signal = 'SIGTERM') => {
+    if (child.signalCode !== null) return false;
+    signals.push(signal);
+    if (exitsOn.includes(signal)) {
+      child.signalCode = signal;
+      child.emit('exit', null, signal);
+    }
+    return true;
+  };
+  return child;
+}
 
 function loadExtension(t) {
   const clients = [];
@@ -15,11 +31,20 @@ function loadExtension(t) {
   const State = { Running: 2, Starting: 3, StartFailed: 4, Stopped: 1 };
   let start = async () => {};
   let stop = async () => {};
+  let spawn = async () => {};
   class LanguageClient {
     constructor(id, name, options, clientOptions) {
-      Object.assign(this, { options, clientOptions, state: State.Stopped });
+      Object.assign(this, { options, clientOptions, current: State.Stopped, listeners: [] });
       clients.push(this);
     }
+    get state() { return this.current; }
+    set state(newState) {
+      const oldState = this.current;
+      this.current = newState;
+      if (newState !== oldState) for (const listener of this.listeners) listener({ oldState, newState });
+    }
+    onDidChangeState(listener) { this.listeners.push(listener); }
+    async createMessageTransports() { return spawn(this); }
     createDefaultErrorHandler() {
       return { error() {}, closed() { return { action: CloseAction.Restart }; } };
     }
@@ -84,7 +109,8 @@ function loadExtension(t) {
     clients, commands, errors, events, notices, settings, subscriptions,
     setStart: fn => { start = fn; },
     setStop: fn => { stop = fn; },
-    CloseAction,
+    setSpawn: fn => { spawn = fn; },
+    CloseAction, State,
   };
 }
 const restartCommand = 'org-mode.restartLanguageServer';
@@ -138,16 +164,71 @@ test('invalid settings never spawn a client and report a readable error', t => {
 });
 
 test('deactivation cancels a pending startup and prevents a queued restart', async t => {
+  // The clock never advances, so the startup deadline cannot hide a missing cancellation.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const app = loadExtension(t);
+  const signals = [];
   app.setStart(client => new Promise((_, reject) => {
-    client.serverProcess = { kill: () => reject(new Error('cancelled')) };
+    client.serverProcess = serverProcess(signals);
+    client.serverProcess.once('exit', () => reject(new Error('cancelled')));
   }));
   app.activate();
   const restart = app.commands.get(restartCommand)();
-  await app.deactivate();
+  const deactivated = app.deactivate();
+  assert.deepEqual(signals, ['SIGTERM']);
+  await deactivated;
   await restart;
   assert.deepEqual(app.events, ['start', 'dispose']);
   assert.deepEqual(app.errors, []);
+});
+
+test('deactivation kills a starting server that ignores SIGTERM', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const app = loadExtension(t);
+  const signals = [];
+  app.setStart(client => new Promise(() => { client.serverProcess = serverProcess(signals, ['SIGKILL']); }));
+  app.activate();
+  const deactivated = app.deactivate();
+  assert.deepEqual(signals, ['SIGTERM']);
+  t.mock.timers.tick(2_000);
+  await deactivated;
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+});
+
+test('a server process that appears after deactivation is killed', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const app = loadExtension(t);
+  const signals = [];
+  let spawned;
+  app.setSpawn(() => new Promise(resolve => { spawned = resolve; }));
+  app.setStart(client => client.createMessageTransports('utf8'));
+  app.activate();
+  await app.deactivate();
+  app.clients[0].serverProcess = serverProcess(signals);
+  spawned();
+  await new Promise(setImmediate);
+  assert.deepEqual(signals, ['SIGKILL']);
+  assert.deepEqual(app.errors, []);
+});
+
+test('a restart during a reconnect leaves only the replacement running', async t => {
+  const app = loadExtension(t);
+  const signals = [];
+  let spawned;
+  app.activate();
+  await new Promise(setImmediate);
+  const [client] = app.clients;
+  client.state = app.State.Stopped;
+  app.setSpawn(() => new Promise(resolve => { spawned = resolve; }));
+  app.setStart(current => current === client ? client.createMessageTransports('utf8') : undefined);
+  void client.start();
+  await app.commands.get(restartCommand)();
+  client.serverProcess = serverProcess(signals);
+  spawned();
+  await new Promise(setImmediate);
+  assert.deepEqual(signals, ['SIGKILL']);
+  assert.equal(app.clients.length, 2);
+  assert.equal(app.clients[1].state, app.State.Running);
 });
 
 test('restart terminates a server that does not shut down and starts a replacement', async t => {
@@ -186,18 +267,43 @@ test('a server that never initializes is terminated at the deadline and can be r
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const app = loadExtension(t);
   const signals = [];
-  app.setStart(client => new Promise(() => {
-    client.serverProcess = { kill: signal => signals.push(signal) };
-  }));
+  app.setStart(client => new Promise(() => { client.serverProcess = serverProcess(signals); }));
   app.activate();
   t.mock.timers.tick(14_999);
   await new Promise(setImmediate);
   assert.deepEqual(signals, []);
   t.mock.timers.tick(1);
   await new Promise(setImmediate);
-  assert.deepEqual(signals, [undefined]);
+  assert.deepEqual(signals, ['SIGTERM']);
   assert.match(app.notices.join('\n'), /did not initialize within 15 seconds/);
   app.setStart(async () => {});
   await app.commands.get(restartCommand)();
   assert.equal(app.clients.length, 2);
+});
+
+test('a reconnect that never initializes is terminated at the deadline and can be restarted', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const app = loadExtension(t);
+  const signals = [];
+  app.activate();
+  await new Promise(setImmediate);
+  const [client] = app.clients;
+  t.mock.timers.tick(15_000);
+  assert.deepEqual(app.notices, [], 'An initialized server has no deadline');
+  client.state = app.State.Stopped;
+  app.setStart(current => new Promise(() => { current.serverProcess = serverProcess(signals); }));
+  void client.start();
+  t.mock.timers.tick(14_999);
+  await new Promise(setImmediate);
+  assert.deepEqual(signals, []);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.deepEqual(signals, ['SIGTERM']);
+  assert.equal(app.notices.length, 1);
+  assert.match(app.notices[0], /did not initialize within 15 seconds/);
+  assert.equal(client.clientOptions.errorHandler.closed().action, app.CloseAction.DoNotRestart);
+  app.setStart(async () => {});
+  await app.commands.get(restartCommand)();
+  assert.equal(app.clients.length, 2);
+  assert.equal(app.clients[1].state, app.State.Running);
 });
