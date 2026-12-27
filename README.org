@@ -1,85 +1,47 @@
+#+author: conao3
+
 * vscode-org-mode
 
-A Visual Studio Code extension for [[https://orgmode.org/features.html][Org mode]], powered by [[https://github.com/lsp-org-mode/lsp-org-mode][lsp-org-mode]].
+Editing Org files in Visual Studio Code requires language support that understands Org heading hierarchy, folding ranges, completions, and table formatting. =vscode-org-mode= is a VS Code extension for [[https://orgmode.org/features.html][Org mode]] that connects to [[https://github.com/lsp-org-mode/lsp-org-mode][lsp-org-mode]] over stdio using a =LanguageClient=.
 
-* Language features
+** Quick start
 
-Opening a local =.org= file selects the *Org Mode* language and starts the language server. Syntax highlighting, section folding, completion and code actions such as table alignment are provided by the server when it advertises those features. The extension does not include an Org grammar or bundle the server.
+=vscode-org-mode= is distributed from source. Install [[https://github.com/lsp-org-mode/lsp-org-mode][lsp-org-mode]] first and place the =lsp-org-mode= executable on your =PATH=.
 
-[[file:./.github/blob/code-completion.png]]
-
-[[file:./.github/blob/code-action-table-align2.png]]
-
-* Setup
-
-1. Use VS Code 1.91 or newer. Install [[https://github.com/lsp-org-mode/lsp-org-mode][lsp-org-mode]] on the machine running the extension.
-2. Put =lsp-org-mode= on the VS Code extension host's =PATH=, or set =org-mode.server.command= to the executable's absolute path. A terminal and a VS Code instance launched from the desktop do not always have the same =PATH=.
-3. Open a saved =.org= file.
-
-** Server settings
-
-VS Code User settings can select an alternate executable and pass optional arguments:
-
-#+begin_src json
-{
-  "org-mode.server.command": "/opt/org tools/bin/lsp-org-mode",
-  "org-mode.server.args": []
-}
+#+begin_src bash
+git clone https://github.com/conao3/vscode-org-mode.git
+cd vscode-org-mode
+npm install
+npm run compile
 #+end_src
 
-The default command is =lsp-org-mode= with no arguments. If you need arguments for your executable, list each one as a separate string, including any value that contains spaces. Put only the executable name or unquoted path in the command setting. The extension launches it without a shell, so variables and shell operators are not expanded. The server communicates over standard input and output.
+Launch the extension in one of two ways:
 
-Both settings are machine-scoped. A workspace cannot replace the executable or its arguments. The extension stays disabled in Restricted Mode until you trust the workspace. When using a remote extension host, configure the executable installed there.
+1. Open the cloned repository in VS Code and press =F5= to start an Extension Development Host window.
+2. Package a local VSIX archive for personal installation and install it with =code --install-extension <file>.vsix=.
 
-After changing either setting, open the Command Palette and run *Org Mode: Restart Language Server*. You can also use it to retry after installing or fixing the server. A server that does not finish starting within 15 seconds, or does not shut down when asked, is terminated. For launch or connection problems, open the *Org Mode Language Server* channel in VS Code's Output panel.
+** Example
 
-* Development
+Opening any =.org= file activates =onLanguage:org-mode= and starts the stdio =LanguageClient= against =lsp-org-mode=.
 
-Install the pnpm version listed in =package.json= and run:
-
-#+begin_src sh
-pnpm install --frozen-lockfile
-pnpm check
-pnpm test
+#+begin_src org
+* Project Tasks
+** TODO Write documentation
+| Component       | Status |
+|-----------------+--------|
+| LSP Client      | Active |
+| Table Alignment | Ready  |
 #+end_src
 
-Keep =@types/vscode= at the minimum version in =engines.vscode= so that =pnpm check= rejects newer VS Code APIs.
+Inside the editor, =lsp-org-mode= supplies syntax highlighting, section folding, completion suggestions, and code actions including table alignment. Run =Org Mode: Restart Language Server= from the Command Palette whenever you update or restart the backing server process.
 
-The unit tests compile the extension and exercise the activation entry point with test doubles. They don't need VS Code, a language server or network access after the dependencies are installed.
+** Capabilities
 
-For manual testing, run =pnpm build=, open the repository in VS Code, and press =F5= to start an Extension Development Host. Open a saved =.org= file and check completion and the restart command.
+- Activates automatically on Org files via =onLanguage:org-mode=.
+- Communicates with an external =lsp-org-mode= binary over stdio.
+- Delegates syntax highlighting, section folding, completion, and code actions such as table alignment to =lsp-org-mode=.
+- Provides the =Org Mode: Restart Language Server= command for reloading the language server session.
 
-** Extension-host smoke test
+** License
 
-With VS Code and Node.js on =PATH=, use the test fixture in an isolated profile. This checks file recognition, stdio completion, literal arguments, restart, and shutdown without installing lsp-org-mode. Run this from the repository root in a POSIX shell:
-
-#+begin_src sh
-pnpm build
-state="$(mktemp -d)"
-mkdir -p "$state/data/User" "$state/extensions" "$state/workspace"
-printf '* Test\n' > "$state/workspace/smoke.org"
-node - "$state" <<'JS'
-const fs = require('node:fs');
-const path = require('node:path');
-const state = process.argv[2];
-fs.writeFileSync(path.join(state, 'data/User/settings.json'), JSON.stringify({
-  'org-mode.server.command': process.execPath,
-  'org-mode.server.args': [
-    path.resolve('scripts/test-language-server.cjs'),
-    'two words',
-    path.join(state, 'workspace/smoke-shutdowns.txt'),
-  ],
-  'telemetry.telemetryLevel': 'off',
-  'update.mode': 'none',
-}));
-JS
-code --wait --disable-extensions --disable-workspace-trust \
-  --user-data-dir="$state/data" --extensions-dir="$state/extensions" \
-  --extensionDevelopmentPath="$PWD" \
-  --extensionTestsPath="$PWD/scripts/test-extension-host.cjs" "$state/workspace"
-cat "$state/workspace/smoke-result.txt"
-#+end_src
-
-* License
-
-Apache-2.0
+Licensed under the Apache License, Version 2.0. See [[file:LICENSE][LICENSE]] for details.
